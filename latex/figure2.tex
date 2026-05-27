@@ -1,0 +1,26 @@
+\documentclass[tikz]{standalone}
+\usepackage{graphicx}
+\usepackage{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+
+\begin{document}
+\begin{tikzpicture}[x=1cm, y=1cm]
+  \def\mapwidth{8.5cm}
+  \def\barwidth{17cm}
+
+  \node[anchor=north west, inner sep=0pt] at (0, 0) {\includegraphics[width=\mapwidth]{outputs/components/figure2/we_conls_diff_2060.pdf}};
+  \node[anchor=north west, inner sep=0pt] at (8.5, 0) {\includegraphics[width=\mapwidth]{outputs/components/figure2/pv_conls_diff_2060.pdf}};
+  \node[anchor=north, font=\normalsize\bfseries] at (4.25, -0.1) {Wind};
+  \node[anchor=north, font=\normalsize\bfseries] at (12.75, -0.1) {Solar};
+
+  \node[anchor=north west, inner sep=0pt] at (0, -6.5) {\includegraphics[width=\mapwidth]{outputs/components/figure2/we_openls_diff_2060.pdf}};
+  \node[anchor=north west, inner sep=0pt] at (8.5, -6.5) {\includegraphics[width=\mapwidth]{outputs/components/figure2/pv_openls_diff_2060.pdf}};
+  \node[anchor=north west, inner sep=0pt] at (0, -13) {\includegraphics[width=\barwidth]{outputs/components/figure2/vre_cap_admin_1.pdf}};
+
+  \node[anchor=north west, font=\large\bfseries] at (0.2, -0.2) {a};
+  \node[anchor=north west, font=\large\bfseries] at (8.7, -0.2) {b};
+  \node[anchor=north west, font=\large\bfseries] at (0.2, -6.7) {c};
+  \node[anchor=north west, font=\large\bfseries] at (8.7, -6.7) {d};
+  \node[anchor=north west, font=\large\bfseries] at (0.2, -12.6) {e};
+\end{tikzpicture}
+\end{document}
