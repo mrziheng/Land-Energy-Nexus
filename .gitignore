@@ -5,6 +5,7 @@ __pycache__/
 *.xdv
 *.fls
 *.fdb_latexmk
+tmp/
 
 # Optional GIS metadata can include local machine paths.
 data/geo/**/*.xml

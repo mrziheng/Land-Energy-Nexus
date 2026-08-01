@@ -1,274 +1,230 @@
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 
 import geopandas as gpd
-import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 import seaborn as sns
 
 from common import (
     COMPONENT_DIR,
     DATA_DIR,
-    DERIVED_DATA_DIR,
-    ChinaMap,
-    clean_columns,
+    MapViser,
     ensure_dir,
-    grid_gdf_from_lon_lat,
+    grid_geodataframe,
     read_csv_clean,
-    save_figure,
-    set_style,
 )
 
 
-SCENARIO_LABELS = {
-    "ConLS": "ConservativeLS",
-    "Base": "Base",
-    "OpenLS": "OpenLS",
-}
-
-REGION_COLUMNS = ["SC", "CC", "EC", "NC", "NE", "NW"]
-REGION_LABELS = ["South", "Central", "East", "North", "Northeast", "Northwest"]
-REGION_COLORS = {
-    "South": sns.xkcd_rgb["blue"],
-    "Central": sns.xkcd_rgb["bright blue"],
-    "East": sns.xkcd_rgb["cornflower"],
-    "North": sns.xkcd_rgb["periwinkle blue"],
-    "Northeast": sns.xkcd_rgb["light periwinkle"],
-    "Northwest": sns.xkcd_rgb["pale lilac"],
-}
-SCENARIO_EDGES = {
-    "ConLS": "#1E88E5",
-    "Base": "#00897B",
-    "OpenLS": "#FDD835",
+RESOURCE_FILES = {
+    "onshore": "onshore_attr_era5_cell_2019.csv",
+    "offshore": "offshore_attr_era5_cell_2019.csv",
+    "upv": "upv_attr_era5_cell_2019.csv",
+    "dpv": "dpv_attr_era5_cell_2019.csv",
 }
 
 
-def load_resource_table(scenario: str, year: str, technology: str) -> pd.DataFrame:
-    scen_dir = DATA_DIR / scenario / str(year)
-    if technology == "wind":
-        parts = [
-            read_csv_clean(scen_dir / "onshore_attr_era5_cell_2019.csv"),
-            read_csv_clean(scen_dir / "offshore_attr_era5_cell_2019.csv"),
-        ]
-    elif technology == "solar":
-        parts = [
-            read_csv_clean(scen_dir / "upv_attr_era5_cell_2019.csv"),
-            read_csv_clean(scen_dir / "dpv_attr_era5_cell_2019.csv"),
-        ]
-    else:
-        raise ValueError(f"Unknown technology: {technology}")
-
-    table = pd.concat(parts, ignore_index=True)
-    return table.groupby(["lon", "lat"], as_index=True).sum(numeric_only=True)
+def load_2060_capacity(scenario: str, year: int = 2060) -> tuple[pd.DataFrame, pd.DataFrame]:
+    scenario_dir = DATA_DIR / scenario / str(year)
+    tables = {
+        technology: read_csv_clean(
+            scenario_dir / filename,
+            usecols=["lon", "lat", "tot"],
+        )
+        for technology, filename in RESOURCE_FILES.items()
+    }
+    wind = pd.concat([tables["onshore"], tables["offshore"]], ignore_index=True)
+    wind = wind.set_index(["lon", "lat"]).sort_index()
+    solar = pd.concat([tables["upv"], tables["dpv"]], ignore_index=True)
+    solar = solar.groupby(["lon", "lat"], sort=True).sum(numeric_only=True)
+    return wind, solar
 
 
-def capacity_difference(year: str, technology: str, scenario: str) -> pd.DataFrame:
-    base = load_resource_table("Base", year, technology)
-    other = load_resource_table(scenario, year, technology)
-    diff = other["tot"].subtract(base["tot"], fill_value=0).rename("diff_cap").reset_index()
-    diff = diff.loc[diff["diff_cap"] != 0].copy()
-    diff["technology"] = technology
-    diff["scenario"] = SCENARIO_LABELS[scenario]
-    diff["year"] = int(year)
-    return diff
-
-
-def make_difference_gdf(df: pd.DataFrame) -> gpd.GeoDataFrame:
-    return grid_gdf_from_lon_lat(df[["lon", "lat", "diff_cap", "technology", "scenario", "year"]])
+def capacity_difference(
+    scenario_data: pd.DataFrame,
+    base_data: pd.DataFrame,
+) -> pd.DataFrame:
+    difference = scenario_data[["tot"]].join(
+        base_data[["tot"]].rename(columns={"tot": "base_tot"}),
+        how="outer",
+    )
+    difference["diff_cap"] = difference["tot"] - difference["base_tot"]
+    difference = difference.loc[difference["diff_cap"].notna() & (difference["diff_cap"] != 0)]
+    return difference.reset_index()
 
 
 def plot_difference_map(
-    gdf: gpd.GeoDataFrame,
-    china_map: ChinaMap,
-    output_stem: Path,
+    data: pd.DataFrame,
+    map_vis: MapViser,
     vmin: float,
     vmax: float,
+    output_stem: Path,
 ) -> None:
-    set_style(font_size=25)
-    fig, ax = plt.subplots(figsize=(12.4, 8.6), dpi=600)
-    china_map.draw_base(ax=ax, natn_fc="gainsboro")
+    gdf = grid_geodataframe(data)
+    with plt.rc_context():
+        plt.rcParams["font.family"] = "Arial"
+        plt.rcParams["font.size"] = 25
+        plt.rcParams["pdf.fonttype"] = 42
 
-    norm = mcolors.TwoSlopeNorm(vmin=vmin, vcenter=0, vmax=vmax)
-    gdf.to_crs(china_map.crs).plot(
-        ax=ax,
-        column="diff_cap",
-        cmap="seismic",
-        norm=norm,
-        linewidth=0,
-        edgecolor="none",
-        legend=False,
-        rasterized=True,
-    )
-    china_map.add_hu_line(ax)
-    china_map.add_colorbar(
-        fig,
-        vmax=vmax,
-        vmin=vmin,
-        label="Capacity difference (GW)",
-        cmap="seismic",
-        extend="both",
-        loc=[0.225, 0.25, 0.20, 0.02],
-        vertical=False,
-        norm=norm,
-    )
-    save_figure(fig, output_stem)
-    plt.close(fig)
+        cmap = "seismic"
+        fig, ax = plt.subplots(figsize=(12.4, 8.6), dpi=600)
+        map_vis.draw_base(fig=fig, ax=ax, natn_fc="gainsboro")
+        gdf.to_crs(map_vis.crs).plot(
+            ax=ax,
+            column="diff_cap",
+            vmax=vmax,
+            vmin=vmin,
+            cmap=cmap,
+        )
+        map_vis.add_hu_line(ax)
+        map_vis.add_colorbar(
+            fig=fig,
+            vmax=vmax,
+            vmin=vmin,
+            label="Capacity difference (GW)",
+            cmap=cmap,
+            loc=[0.225, 0.25, 0.2, 0.02],
+            vertical=False,
+            extend="both",
+        )
+        fig.savefig(output_stem.with_suffix(".pdf"), bbox_inches="tight")
+        plt.close(fig)
 
 
-def load_admin_capacity(technology: str) -> dict[str, pd.DataFrame]:
-    filename = "we_cap_admin1.csv" if technology == "wind" else "pv_cap_admin1.csv"
-    result: dict[str, pd.DataFrame] = {}
+def load_regional_capacity() -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
+    result = {}
     for scenario in ["ConLS", "Base", "OpenLS"]:
-        df = read_csv_clean(DATA_DIR / scenario / filename)
-        df = clean_columns(df)
-        df = df.set_index("scenario")
-        result[scenario] = df
+        wind = read_csv_clean(DATA_DIR / scenario / "we_cap_admin1.csv").set_index("scenario")
+        solar = read_csv_clean(DATA_DIR / scenario / "pv_cap_admin1.csv").set_index("scenario")
+        result[scenario] = (wind, solar)
     return result
 
 
-def export_admin_capacity_data(output_path: Path) -> None:
-    records = []
-    for technology in ["wind", "solar"]:
-        tables = load_admin_capacity(technology)
-        for scenario, df in tables.items():
-            for year, row in df.iterrows():
-                for region, label in zip(REGION_COLUMNS, REGION_LABELS):
-                    records.append(
-                        {
-                            "technology": technology,
-                            "scenario": SCENARIO_LABELS[scenario],
-                            "year": int(year),
-                            "region_code": region,
-                            "region": label,
-                            "capacity_gw": row[region],
-                            "national_capacity_gw": row["natn"],
-                        }
-                    )
-    ensure_dir(output_path.parent)
-    pd.DataFrame.from_records(records).to_csv(output_path, index=False)
+def plot_regional_capacity(
+    regional: dict[str, tuple[pd.DataFrame, pd.DataFrame]],
+    output_stem: Path,
+) -> None:
+    we_con, pv_con = regional["ConLS"]
+    we_base, pv_base = regional["Base"]
+    we_open, pv_open = regional["OpenLS"]
 
+    admin_labels = ["South", "Central", "East", "North", "Northeast", "Northwest"]
+    admin_columns = ["SC", "CC", "EC", "NC", "NE", "NW"]
+    admin_color = {
+        "North": sns.xkcd_rgb["periwinkle blue"],
+        "South": sns.xkcd_rgb["blue"],
+        "Central": sns.xkcd_rgb["bright blue"],
+        "East": sns.xkcd_rgb["cornflower"],
+        "Northwest": sns.xkcd_rgb["pale lilac"],
+        "Northeast": sns.xkcd_rgb["light periwinkle"],
+    }
+    region_colors = [admin_color[label] for label in admin_labels]
 
-def plot_admin_panel(ax: plt.Axes, tables: dict[str, pd.DataFrame], show_legend: bool = False) -> None:
-    years = tables["Base"].index.astype(int).to_numpy()
-    x = np.arange(len(years))
-    width = 0.25
-    offsets = {"ConLS": -width, "Base": 0.0, "OpenLS": width}
+    with plt.rc_context():
+        plt.rcParams["font.family"] = "Arial"
+        plt.rcParams["font.size"] = 35
+        plt.rcParams["pdf.fonttype"] = 42
 
-    for scenario in ["ConLS", "Base", "OpenLS"]:
-        df = tables[scenario].copy()
-        positions = x + offsets[scenario]
-        ax.bar(
-            positions,
-            df["natn"].to_numpy(),
-            width,
-            color="white",
-            edgecolor=SCENARIO_EDGES[scenario],
-            linewidth=2.5,
-            label={
-                "ConLS": "Conservative (left)",
-                "Base": "Base (center)",
-                "OpenLS": "Open (right)",
-            }[scenario],
-            zorder=2,
-        )
-        bottom = np.zeros(len(df))
-        for region_col, region_label in zip(REGION_COLUMNS, REGION_LABELS):
-            values = df[region_col].to_numpy()
-            ax.bar(
-                positions,
-                values,
-                width,
-                bottom=bottom,
-                color=REGION_COLORS[region_label],
-                linewidth=0.1,
-                label=region_label if scenario == "ConLS" else None,
-                zorder=3,
-            )
-            bottom += values
+        width = 0.25
+        fig, axes = plt.subplots(1, 2, figsize=(36, 14), dpi=400)
 
-    ax.set_ylim(0, 5200)
-    ax.set_xlim(-0.5, len(years) - 0.5)
-    ax.set_xticks(x)
-    ax.set_xticklabels(years, rotation=90)
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Capacity (GW)")
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.minorticks_on()
-    ax.tick_params(axis="y", which="major", length=8, color="black")
-    ax.tick_params(axis="y", which="minor", length=4, color="black")
-    ax.tick_params(axis="x", which="major", length=8, color="black")
-    ax.tick_params(axis="x", which="minor", length=0, color="black")
+        for ax, datasets in zip(
+            axes,
+            [(we_con, we_base, we_open), (pv_con, pv_base, pv_open)],
+        ):
+            con, base, open_ = datasets
+            for frame, edgecolor, label, position in [
+                (con, "#1E88E5", "Conservative (left)", 1.75),
+                (base, "#00897B", "Base (center)", 0.5),
+                (open_, "#FDD835", "Open (right)", -0.75),
+            ]:
+                frame.plot.bar(
+                    ax=ax,
+                    y="natn",
+                    xlabel="",
+                    color="white",
+                    edgecolor=edgecolor,
+                    label=label,
+                    linewidth=2.5,
+                    width=width,
+                    position=position,
+                    legend=False,
+                )
+            for frame, position in [(con, 1.75), (base, 0.5), (open_, -0.75)]:
+                frame.plot.bar(
+                    ax=ax,
+                    y=admin_columns,
+                    xlabel="",
+                    stacked=True,
+                    color=region_colors,
+                    label=admin_labels,
+                    linewidth=0.1,
+                    width=width,
+                    position=position,
+                    legend=False,
+                )
 
-    if show_legend:
-        handles, labels = ax.get_legend_handles_labels()
-        unique = {}
-        for handle, label in zip(handles, labels):
-            if label and label not in unique:
-                unique[label] = handle
-        order = [
-            "Northwest",
-            "Northeast",
-            "North",
-            "East",
-            "Central",
-            "South",
-            "Open (right)",
-            "Base (center)",
-            "Conservative (left)",
-        ]
-        ax.legend(
-            [unique[label] for label in order if label in unique],
-            [label for label in order if label in unique],
+            ax.set_ylim(0, 5200)
+            ax.set_xlim(-0.5, 6.5)
+            ax.set_xlabel("Year")
+            ax.set_ylabel("Capacity (GW)")
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+            ax.minorticks_on()
+            ax.tick_params(axis="y", which="major", length=8, color="black")
+            ax.tick_params(axis="y", which="minor", length=4, color="black")
+            ax.tick_params(axis="x", which="major", length=8, color="black")
+            ax.tick_params(axis="x", which="minor", length=0, color="black")
+
+        handles, labels = axes[0].get_legend_handles_labels()
+        scenario_handles = handles[:-12]
+        scenario_labels = labels[:-12]
+        axes[0].legend(
+            scenario_handles[::-1],
+            scenario_labels[::-1],
             loc="upper left",
             bbox_to_anchor=(0, 1),
             borderaxespad=0,
             frameon=False,
         )
 
-
-def plot_admin_capacity(output_stem: Path) -> None:
-    set_style(font_size=35)
-    fig, axes = plt.subplots(1, 2, figsize=(36, 14), dpi=400)
-    plot_admin_panel(axes[0], load_admin_capacity("wind"), show_legend=True)
-    plot_admin_panel(axes[1], load_admin_capacity("solar"), show_legend=False)
-    fig.tight_layout()
-    save_figure(fig, output_stem, dpi=400)
-    plt.close(fig)
+        fig.tight_layout()
+        fig.savefig(output_stem.with_suffix(".pdf"), bbox_inches="tight")
+        plt.close(fig)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate Figure 2 component panels.")
-    parser.add_argument("--year", default="2060")
-    args = parser.parse_args()
-
     output_dir = ensure_dir(COMPONENT_DIR / "figure2")
-    derived_rows = []
-    china_map = ChinaMap()
-    china_map.bound_color = "gainsboro"
+    base_wind, base_solar = load_2060_capacity("Base")
+    con_wind, con_solar = load_2060_capacity("ConLS")
+    open_wind, open_solar = load_2060_capacity("OpenLS")
 
-    panel_specs = [
-        ("ConLS", "wind", "we_conls_diff_2060", -2.5, 2.5),
-        ("OpenLS", "wind", "we_openls_diff_2060", -2.5, 2.5),
-        ("ConLS", "solar", "pv_conls_diff_2060", -15, 15),
-        ("OpenLS", "solar", "pv_openls_diff_2060", -15, 15),
-    ]
-    for scenario, technology, name, vmin, vmax in panel_specs:
-        diff = capacity_difference(args.year, technology, scenario)
-        derived_rows.append(diff)
-        plot_difference_map(make_difference_gdf(diff), china_map, output_dir / name, vmin, vmax)
+    differences = {
+        ("ConservativeLS", "wind"): capacity_difference(con_wind, base_wind),
+        ("ConservativeLS", "solar"): capacity_difference(con_solar, base_solar),
+        ("OpenLS", "wind"): capacity_difference(open_wind, base_wind),
+        ("OpenLS", "solar"): capacity_difference(open_solar, base_solar),
+    }
 
-    ensure_dir(DERIVED_DATA_DIR)
-    pd.concat(derived_rows, ignore_index=True).to_csv(
-        DERIVED_DATA_DIR / "figure2_capacity_diff_2060.csv",
-        index=False,
-    )
-    export_admin_capacity_data(DERIVED_DATA_DIR / "figure2_regional_vre_capacity.csv")
-    plot_admin_capacity(output_dir / "vre_cap_admin_1")
+    map_vis = MapViser()
+    map_vis.bound_color = "gainsboro"
+    for key, stem, limits in [
+        (("ConservativeLS", "wind"), "we_conls_diff_2060", (-2.5, 2.5)),
+        (("ConservativeLS", "solar"), "pv_conls_diff_2060", (-15, 15)),
+        (("OpenLS", "wind"), "we_openls_diff_2060", (-2.5, 2.5)),
+        (("OpenLS", "solar"), "pv_openls_diff_2060", (-15, 15)),
+    ]:
+        plot_difference_map(
+            differences[key],
+            map_vis,
+            limits[0],
+            limits[1],
+            output_dir / stem,
+        )
+
+    regional = load_regional_capacity()
+    plot_regional_capacity(regional, output_dir / "vre_cap_admin_1")
 
 
 if __name__ == "__main__":
