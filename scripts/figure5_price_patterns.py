@@ -41,6 +41,8 @@ def plot_upper_panel(
     with plt.rc_context():
         plt.rcParams["font.family"] = "Arial"
         plt.rcParams["font.size"] = 20
+        plt.rcParams["pdf.fonttype"] = 42
+        plt.rcParams["ps.fonttype"] = 42
         plt.rcParams["axes.linewidth"] = 1.2
         plt.rcParams["xtick.major.width"] = 1.2
         plt.rcParams["ytick.major.width"] = 1.2
@@ -184,6 +186,8 @@ def plot_lower_panel(stats: pd.DataFrame, output_stem) -> None:
     with plt.rc_context():
         plt.rcParams["font.family"] = "Arial"
         plt.rcParams["font.size"] = 20
+        plt.rcParams["pdf.fonttype"] = 42
+        plt.rcParams["ps.fonttype"] = 42
         plt.rcParams["axes.linewidth"] = 1.2
         plt.rcParams["xtick.major.width"] = 1.2
         plt.rcParams["ytick.major.width"] = 1.2

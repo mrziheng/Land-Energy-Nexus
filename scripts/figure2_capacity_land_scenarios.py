@@ -66,6 +66,7 @@ def plot_difference_map(
         plt.rcParams["font.family"] = "Arial"
         plt.rcParams["font.size"] = 25
         plt.rcParams["pdf.fonttype"] = 42
+        plt.rcParams["ps.fonttype"] = 42
 
         cmap = "seismic"
         fig, ax = plt.subplots(figsize=(12.4, 8.6), dpi=600)
@@ -125,6 +126,7 @@ def plot_regional_capacity(
         plt.rcParams["font.family"] = "Arial"
         plt.rcParams["font.size"] = 35
         plt.rcParams["pdf.fonttype"] = 42
+        plt.rcParams["ps.fonttype"] = 42
 
         width = 0.25
         fig, axes = plt.subplots(1, 2, figsize=(36, 14), dpi=400)
